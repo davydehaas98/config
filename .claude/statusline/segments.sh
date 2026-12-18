@@ -4,15 +4,17 @@
 statusline_dir="$(dirname "${BASH_SOURCE[0]}")"
 
 # ANSI colors, named to match the zsh prompt theme (robbyrussell) they mirror.
-green="\033[32m"
-dark_green="\033[38;2;38;150;62m"
+bar_green="\033[38;2;38;150;62m"
+bar_red="\033[38;2;190;40;40m"
+bar_yellow="\033[38;2;190;145;0m"
 cyan="\033[36m"
-white="\033[37m"
-red="\033[31m"
-yellow="\033[33m"
-orange="\033[38;2;217;119;87m"
+green="\033[32m"
 grey="\033[90m"
+orange="\033[38;2;217;119;87m"
+red="\033[31m"
 reset="\033[0m"
+white="\033[37m"
+yellow="\033[33m"
 sep="${grey} | ${reset}"
 
 # Format a token count as e.g. "1.2k" once it hits four digits.
@@ -35,17 +37,17 @@ segment_cache() {
   segment "$(awk -v s="${remaining}" 'BEGIN{printf "%dm%02ds", int(s/60), s%60}')"
 }
 
-# Fixed-width bar for a percentage, one block per 5%. Filled blocks are green
+# Fixed-width bar for a percentage, one block per 10%. Filled blocks are green
 # (yellow above 50%, red above 80%), empty ones white. Emits color codes, so
 # print it through %b. Args: pct.
 progress_bar() {
-  local width=20 filled=$(( ${1} / 5 )) fill_color="${dark_green}" filled_part="" empty_part="" i
+  local width=10 filled=$(( ${1} / 10 )) fill_color="${bar_green}" filled_part="" empty_part="" i
   [ "${filled}" -gt "${width}" ] && filled="${width}"
-  if [ "${1}" -gt 80 ]; then fill_color="${red}"; elif [ "${1}" -gt 50 ]; then fill_color="${yellow}"; fi
+  if [ "${1}" -gt 80 ]; then fill_color="${bar_red}"; elif [ "${1}" -gt 50 ]; then fill_color="${bar_yellow}"; fi
   for (( i = 0; i < width; i++ )); do
-    if [ "${i}" -lt "${filled}" ]; then filled_part="${filled_part}■"; else empty_part="${empty_part}■"; fi
+    if [ "${i}" -lt "${filled}" ]; then filled_part="${filled_part}█"; else empty_part="${empty_part}░"; fi
   done
-  echo "${fill_color}${filled_part}${white}${empty_part}${orange}"
+  echo "${fill_color}${filled_part}${grey}${empty_part}${orange}"
 }
 
 # Context-window usage, e.g. "<bar> 25% | 50.0k/200.0k". Args: used_tokens window_size.
@@ -92,16 +94,23 @@ segment_cost() {
   fi
 }
 
-# Total tokens used today across all sessions, from Claude Code's stats cache.
-segment_daily_tokens() {
-  local tokens
-  tokens=$(jq --arg date "$(date +%Y-%m-%d)" '
-    (.dailyModelTokens // [])[] | select(.date == $date) | .tokensByModel | to_entries | map(.value) | add // 0
-  ' ~/.claude/stats-cache.json 2>/dev/null)
-  case "${tokens}" in
-    "" | 0 | null) return 0 ;;
-  esac
-  segment "$(format_k "${tokens}")"
+# Cost of every session that writes to the shared directory $CLAUDE_COST_DIR
+# (mount the same directory into each sandbox), e.g. "Σ $12.34". Each session
+# keeps one tiny file "<session_id>" holding "<date> <cost>", so only costs are
+# shared, never transcripts. Shown only when the variable is set.
+# Args: session_id session_cost_usd.
+segment_shared_cost() {
+  [ -n "${CLAUDE_COST_DIR:-}" ] || return 0
+  local session_id="${1//[^A-Za-z0-9_-]/}" cost="${2}" today
+  today=$(date +%Y-%m-%d)
+  mkdir -p "${CLAUDE_COST_DIR}" 2>/dev/null || return 0
+  if [ -n "${session_id}" ] && [ -n "${cost}" ]; then
+    printf "%s %s\n" "${today}" "${cost}" > "${CLAUDE_COST_DIR}/.${session_id}.tmp" \
+      && mv "${CLAUDE_COST_DIR}/.${session_id}.tmp" "${CLAUDE_COST_DIR}/${session_id}"
+  fi
+  local total
+  total=$(cat "${CLAUDE_COST_DIR}"/* 2>/dev/null | awk -v d="${today}" '$1==d{s+=$2} END{if(s>0) printf "$%.2f", s}')
+  [ -n "${total}" ] && segment "Σ ${total}"
 }
 
 # " git:(branch)" plus a ✗ when dirty; nothing outside a repository. Args: cwd.
