@@ -14,6 +14,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/segments.sh"
   read -r ctx_window_size
   read -r cache_warm
   read -r cache_expires_at
+  read -r session_id
 } < <(jq -r '
   .cwd,
   .model.display_name,
@@ -22,19 +23,20 @@ source "$(dirname "${BASH_SOURCE[0]}")/segments.sh"
   (.context_window.total_input_tokens // ""),
   (.context_window.context_window_size // ""),
   (.prompt_cache.warm // false),
-  (.prompt_cache.expires_at // "")
+  (.prompt_cache.expires_at // ""),
+  (.session_id // "")
 ')
 
 # First line: arrow + current directory + git branch.
 printf -v location_line "${green}➜${reset}  ${cyan}%s${reset}%s" "${cwd/#$HOME/~}" "$(segment_git "${cwd}")"
 
-# Second line: model, effort, context usage, today's tokens, costs, cache timer.
+# Second line: model, effort, context usage, costs, cache timer.
 usage_line=$(
   printf "${orange}%s${reset}" "${model}"
   [ -n "${effort}" ] && segment "${effort}"
   segment_context "${total_input_tokens}" "${ctx_window_size}"
-  segment_daily_tokens
   segment_cost "${total_cost_usd}"
+  segment_shared_cost "${session_id}" "${total_cost_usd}"
   segment_cache "${cache_warm}" "${cache_expires_at}"
 )
 
